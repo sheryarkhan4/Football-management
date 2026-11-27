@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>League Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="login" class="login" hidden></div>
+  <div id="app" hidden>
+    <header class="top">
+      <div class="wrap topin">
+        <a class="mark" onclick="go('overview')">
+          <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="13"/><path d="M16 9l6 4.4-2.3 7h-7.4l-2.3-7z" fill="currentColor" stroke="none"/><path d="M16 9V3M22 13.400l5.500-2M19.700 20.400l3.500 5M12.300 20.400l-3.500 5M10 13.400l-5.500-2"/></svg>
+          <span id="cname"></span>
+        </a>
+        <nav id="nav"></nav>
+        <div class="me" id="me"></div>
+      </div>
+    </header>
+    <main id="v" class="wrap"></main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
