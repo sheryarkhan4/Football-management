@@ -121,6 +121,16 @@ app.put('/api/settings', admin, h(req => {
     if (!['league', 'knockout'].includes(req.body.format)) throw new Error('Invalid format');
     up.run('format', req.body.format);
   }
+  for (const [k, max] of [['tagline', 120], ['note', 160]])          // poster text
+    if (req.body[k] !== undefined) up.run(k, String(req.body[k]).trim().slice(0, max));
+  if (req.body.qualify !== undefined)                                  // places highlighted as "qualifying"
+    up.run('qualify', String(Math.min(32, Math.max(0, parseInt(req.body.qualify, 10) || 0))));
+  if (req.body.logo !== undefined) {                                   // competition logo ('' clears it)
+    const l = req.body.logo;
+    if (l !== '' && !(typeof l === 'string' && l.length < 350000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(l)))
+      throw new Error('Invalid image (use PNG, JPG or WebP)');
+    up.run('logo', l);
+  }
 }));
 
 // ================= Teams (with logos) =================
@@ -180,7 +190,8 @@ function allMatches() {
     ORDER BY m.round, COALESCE(m.slot,0), m.id`).all();
   const gs = db.prepare(`SELECT g.*, p.name pn FROM goals g
     JOIN players p ON p.id=g.player_id ORDER BY minute`).all();
-  ms.forEach(m => { m.goals = gs.filter(g => g.match_id === m.id); m.winner = winnerOf(m); m.bye = isBye(m); });
+  const cs = db.prepare(`SELECT c.*, p.name pn FROM cards c JOIN players p ON p.id=c.player_id ORDER BY minute`).all();
+  ms.forEach(m => { m.goals = gs.filter(g => g.match_id === m.id); m.cards = cs.filter(c => c.match_id === m.id); m.winner = winnerOf(m); m.bye = isBye(m); });
   return ms;
 }
 app.get('/api/matches', need, h(allMatches));
@@ -277,6 +288,52 @@ app.delete('/api/goals/:id', admin, h(req => {
     db.prepare(`UPDATE matches SET ${col}=MAX(0,COALESCE(${col},0)-1) WHERE id=?`).run(g.match_id);
     settle(g.match_id);
   })();
+}));
+
+
+// ================= Cards, keepers, clean sheets =================
+app.post('/api/matches/:id/cards', admin, h(req => {
+  const m = db.prepare('SELECT * FROM matches WHERE id=?').get(req.params.id);
+  const p = db.prepare('SELECT * FROM players WHERE id=?').get(req.body.player_id);
+  if (!m || !p) throw new Error('Match or player not found');
+  if (p.team_id !== m.home && p.team_id !== m.away) throw new Error('Player is not in this match');
+  if (!['yellow', 'red'].includes(req.body.type)) throw new Error('Card must be yellow or red');
+  db.prepare('INSERT INTO cards(match_id,player_id,team_id,type,minute) VALUES(?,?,?,?,?)')
+    .run(m.id, p.id, p.team_id, req.body.type, +req.body.minute || 0);
+}));
+app.delete('/api/cards/:id', admin, h(req => { db.prepare('DELETE FROM cards WHERE id=?').run(req.params.id); }));
+
+app.put('/api/matches/:id/keepers', admin, h(req => {
+  const m = db.prepare('SELECT * FROM matches WHERE id=?').get(req.params.id);
+  if (!m) throw new Error('Match not found');
+  const pick = (id, team) => {
+    if (id == null || id === '') return null;
+    const p = db.prepare("SELECT * FROM players WHERE id=? AND pos='GK'").get(id);
+    if (!p || p.team_id !== team) throw new Error('Choose a goalkeeper from that team');
+    return p.id;
+  };
+  db.prepare('UPDATE matches SET hk=?, ak=? WHERE id=?').run(pick(req.body.hk, m.home), pick(req.body.ak, m.away), m.id);
+}));
+
+app.get('/api/cards', need, h(() => db.prepare(`
+  SELECT p.name, t.name team, SUM(c.type='yellow') yellow, SUM(c.type='red') red
+  FROM cards c JOIN players p ON p.id=c.player_id JOIN teams t ON t.id=p.team_id GROUP BY p.id`).all()));
+
+app.get('/api/cleansheets', need, h(() => {
+  const players = Object.fromEntries(db.prepare('SELECT * FROM players').all().map(p => [p.id, p]));
+  const teams = Object.fromEntries(db.prepare('SELECT * FROM teams').all().map(t => [t.id, t.name]));
+  const gks = {}; Object.values(players).filter(p => p.pos === 'GK').forEach(p => (gks[p.team_id] ||= []).push(p));
+  const tally = {};
+  allMatches().filter(m => m.played && !m.bye && m.hg != null && m.ag != null).forEach(m => {
+    [[m.home, m.hk, m.ag], [m.away, m.ak, m.hg]].forEach(([team, chosen, conceded]) => {
+      if (conceded !== 0) return;
+      const list = gks[team] || [];
+      const k = chosen ? players[chosen] : (list.length === 1 ? list[0] : null);   // several keepers: must be chosen
+      if (k) tally[k.id] = (tally[k.id] || 0) + 1;
+    });
+  });
+  return Object.entries(tally).map(([id, n]) => ({ name: players[id].name, team: teams[players[id].team_id], n }))
+    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 }));
 
 // ================= Standings (league stage only) & stats =================
