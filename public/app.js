@@ -1,5 +1,5 @@
 /* ===================== State & helpers ===================== */
-let S = { settings: { name: 'League', format: 'league' }, teams: [], players: [], matches: [], standings: [], scorers: [], users: [], cards: [], cs: [], byName: {} };
+let S = { settings: { name: 'League', format: 'league' }, teams: [], players: [], matches: [], standings: [], scorers: [], users: [], cards: [], cs: [], seasons: [], seasonCache: {}, byName: {} };
 let me = null, page = 'overview', mode = 'login', fxRound = 'all', pq = '', pteam = 'all', openMatch = {};
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,7 +22,7 @@ function crest(name, size = 26) {
 const compLogo = size => S.settings.logo
   ? `<img class="clogo" style="--s:${size}px" src="${esc(S.settings.logo)}" alt="">`
   : `<svg class="clogo dflt" style="--s:${size}px" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="16" cy="16" r="13"/><path d="M16 9l6 4.4-2.3 7h-7.4l-2.3-7z" fill="currentColor" stroke="none"/><path d="M16 9V3M22 13.4l5.5-2M19.7 20.4l3.5 5M12.3 20.4l-3.5 5M10 13.4l-5.5-2"/></svg>`;
-const team = (name, size) => `<span class="team">${crest(name, size)}<span>${esc(name || 'TBD')}</span></span>`;
+const team = (name, size) => { const t = name && S.byName[name]; return `<span class="team${t ? ' lnkw' : ''}"${t ? ` onclick="openTeam(${t.id})"` : ''}>${crest(name, size)}<span>${esc(name || 'TBD')}</span></span>`; };
 const koRounds = () => Math.max(0, ...S.matches.filter(m => m.stage === 'ko').map(m => m.round));
 function roundName(r) {
   if (!isKO()) return 'Matchday ' + r;
@@ -38,11 +38,11 @@ async function api(path, method = 'GET', body) {
   return j;
 }
 async function load() {
-  const reqs = ['/teams', '/players', '/matches', '/standings', '/scorers', '/settings', '/cards', '/cleansheets'].map(p => api(p));
+  const reqs = ['/teams', '/players', '/matches', '/standings', '/scorers', '/settings', '/cards', '/cleansheets', '/seasons'].map(p => api(p));
   if (isAdmin()) reqs.push(api('/users'));
   const r = await Promise.all(reqs);
-  [S.teams, S.players, S.matches, S.standings, S.scorers, S.settings, S.cards, S.cs] = r;
-  S.users = r[8] || [];
+  [S.teams, S.players, S.matches, S.standings, S.scorers, S.settings, S.cards, S.cs, S.seasons] = r;
+  S.users = r[9] || [];
   S.byName = Object.fromEntries(S.teams.map(t => [t.name, t]));
   render();
 }
@@ -80,7 +80,7 @@ async function doAuth(e) {
   catch (er) { drawLogin(er.message); }
   return false;
 }
-async function enter() { page = 'overview'; $('#login').hidden = true; $('#app').hidden = false; try { await load(); } catch (e) { toast(e.message, true); } }
+async function enter() { page = location.hash === '#live' ? 'live' : 'overview'; $('#login').hidden = true; $('#app').hidden = false; try { await load(); } catch (e) { toast(e.message, true); } }
 async function logout() { await api('/auth/logout', 'POST').catch(() => {}); me = null; showLogin(false); }
 
 /* ===================== Logo import ===================== */
@@ -105,13 +105,13 @@ function resizeImage(file, size = 128) {
   });
 }
 const uploadLogo = (id, input) => { const f = input.files[0]; if (!f) return;
-  act(async () => api(`/teams/${id}/logo`, 'PUT', { logo: await resizeImage(f) }), 'Logo updated'); };
+  act(async () => api(`/teams/${id}/logo`, 'PUT', { logo: await prepLogo(f, 160) }), 'Logo updated'); };
 const removeLogo = id => act(() => api(`/teams/${id}/logo`, 'PUT', { logo: null }), 'Logo removed');
 
 /* ===================== Actions ===================== */
 const addTeam = () => {
   const n = $('#nt').value.trim(); if (!n) return; const f = $('#nl').files[0];
-  act(async () => { const { id } = await api('/teams', 'POST', { name: n }); if (f) await api(`/teams/${id}/logo`, 'PUT', { logo: await resizeImage(f) }); }, 'Team added');
+  act(async () => { const { id } = await api('/teams', 'POST', { name: n }); if (f) await api(`/teams/${id}/logo`, 'PUT', { logo: await prepLogo(f, 160) }); }, 'Team added');
 };
 const delTeam = id => confirm('Remove this team with its players and matches? A drawn bracket will be broken.') && act(() => api('/teams/' + id, 'DELETE'), 'Team removed');
 const addPlayer = () => { const name = $('#np').value.trim(); if (name) act(() => api('/players', 'POST', { name, team_id: $('#npt').value, pos: $('#npo').value }), 'Player registered'); };
@@ -120,7 +120,7 @@ const genLeague = dbl => confirm('Replace the current league fixtures and result
 const genCup = shuffle => confirm('Draw a new bracket? Existing cup results will be replaced.') && act(() => api('/fixtures/generate', 'POST', { mode: 'knockout', shuffle }), 'Bracket drawn');
 const setFormat = f => act(() => api('/settings', 'PUT', { format: f }), f === 'knockout' ? 'Knockout format selected' : 'League format selected');
 const saveSettings = () => act(() => api('/settings', 'PUT', { name: $('#cn').value, tagline: $('#ct').value, note: $('#cnote').value, qualify: $('#cq').value }), 'Saved');
-const uploadCompLogo = input => { const f = input.files[0]; if (f) act(async () => api('/settings', 'PUT', { logo: await resizeImage(f, 192) }), 'Logo updated'); };
+const uploadCompLogo = input => { const f = input.files[0]; if (f) act(async () => api('/settings', 'PUT', { logo: await prepLogo(f, 192) }), 'Logo updated'); };
 const clearCompLogo = () => act(() => api('/settings', 'PUT', { logo: '' }), 'Logo removed');
 const saveScore = id => {
   const g = k => { const e = $('#' + k + id); return e ? e.value : ''; };
@@ -222,7 +222,7 @@ function matchRow(m) {
     const kopt = (tid, sel) => '<option value="">Auto</option>' + S.players.filter(p => p.team_id === tid && p.pos === 'GK').map(p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     h += `<div class="ev">Goal <select id="gp${m.id}">${popt}</select><input type="number" id="gm${m.id}" min="1" max="130" placeholder="min"><button class="pri sm" onclick="addGoal(${m.id})">Add goal</button></div>
       <div class="ev">Card <select id="cp${m.id}">${popt}</select><select id="ck${m.id}"><option value="yellow">Yellow</option><option value="red">Red</option></select><input type="number" id="cm${m.id}" min="1" max="130" placeholder="min"><button class="pri sm" onclick="addCard(${m.id})">Add card</button></div>
-      <div class="ev">Keepers <select id="kh${m.id}">${kopt(m.home, m.hk)}</select><select id="ka${m.id}">${kopt(m.away, m.ak)}</select><button class="sm" onclick="saveKeepers(${m.id})">Save</button><span class="mu">Auto uses the team’s only goalkeeper</span></div>`;
+      <div class="ev">Keepers <select id="kh${m.id}">${kopt(m.home, m.hk)}</select><select id="ka${m.id}">${kopt(m.away, m.ak)}</select><button class="sm" onclick="saveKeepers(${m.id})">Save</button><span class="mu">Auto uses the team’s only goalkeeper</span></div>${lineupBlock(m)}`;
   }
   return h + '</div>';
 }
@@ -238,18 +238,18 @@ function fixturesPage() {
 
 function teamsPage() {
   let h = head('Clubs', 'Teams', `${S.teams.length} registered`);
-  if (isAdmin()) h += panel('Add a team', `<div class="row"><input id="nt" placeholder="Team name"><label class="row mu" style="gap:6px">Logo <input id="nl" type="file" accept="image/png,image/jpeg,image/webp"></label><button class="pri" onclick="addTeam()">Add team</button></div>`);
+  if (isAdmin()) h += panel('Add a team', `<div class="row"><input id="nt" placeholder="Team name"><label class="row mu" style="gap:6px">Logo <input id="nl" type="file" accept="image/png,image/jpeg,image/webp"></label>${circleToggle()}<button class="pri" onclick="addTeam()">Add team</button></div>`);
   return h + '<div class="tiles">' + S.teams.map(t => {
     const st = S.standings.find(x => x.id === t.id) || {}, n = S.players.filter(p => p.team_id === t.id).length;
-    return `<div class="tile">${crest(t.name, 64)}<div><h3>${esc(t.name)}</h3><span class="mu">${n} players${isKO() ? '' : ` · ${st.pts || 0} pts`}</span></div>
+    return `<div class="tile">${crest(t.name, 64)}<div><h3><a class="lnk" onclick="openTeam(${t.id})">${esc(t.name)}</a></h3><span class="mu">${n} players${isKO() ? '' : ` · ${st.pts || 0} pts`}</span></div>
       ${isAdmin() ? `<div class="actions"><span class="upl"><button class="sm">${t.logo ? 'Change logo' : 'Upload logo'}</button><input type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadLogo(${t.id},this)"></span>
-        ${t.logo ? `<button class="sm" onclick="removeLogo(${t.id})">Clear</button>` : ''}<button class="x sm" onclick="delTeam(${t.id})">Remove</button></div>` : ''}</div>`; }).join('') + '</div>';
+        ${t.logo ? `<button class="sm" onclick="circleTeamLogo(${t.id})">Crop circle</button><button class="sm" onclick="removeLogo(${t.id})">Clear</button>` : ''}<button class="x sm" onclick="delTeam(${t.id})">Remove</button></div>` : ''}</div>`; }).join('') + '</div>';
 }
 
 function playersList() {
   const q = pq.toLowerCase(), ps = S.players.filter(p => (pteam === 'all' || p.team_id == pteam) && p.name.toLowerCase().includes(q));
-  return panel('', `<div class="scroll"><table><thead><tr><th>#</th><th class="n">Player</th><th class="n">Club</th><th>Pos</th><th>Goals</th>${isAdmin() ? '<th></th>' : ''}</tr></thead><tbody>` +
-    (ps.map((p, i) => `<tr><td>${i + 1}</td><td class="n">${esc(p.name)}</td><td class="n">${team(p.team, 22)}</td><td>${esc(p.pos)}</td><td class="pts">${p.goals}</td>${isAdmin() ? `<td><button class="x sm" onclick="delPlayer(${p.id})">Remove</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="mu">No players found.</td></tr>') + '</tbody></table></div>');
+  return panel('', `<div class="scroll"><table><thead><tr><th>#</th><th class="n">Player</th><th class="n">Club</th><th>Pos</th><th>Apps</th><th>Goals</th><th>YC</th><th>RC</th>${isAdmin() ? '<th></th>' : ''}</tr></thead><tbody>` +
+    (ps.map((p, i) => `<tr><td class="rk">${i + 1}.</td><td class="n">${avatar(p, 24)} ${plink(p)}</td><td class="n">${team(p.team, 22)}</td><td>${esc(p.pos)}</td><td>${p.apps}</td><td class="pts">${p.goals}</td><td>${p.yellow}</td><td>${p.red}</td>${isAdmin() ? `<td><button class="x sm" onclick="delPlayer(${p.id})">Remove</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="mu">No players found.</td></tr>') + '</tbody></table></div>');
 }
 function playersPage() {
   let h = head('Squads', 'Players', `${S.players.length} registered`);
@@ -261,16 +261,17 @@ function playersPage() {
 }
 
 function statsPage() {
-  const row = (i, name, sub, val) => `<div class="rank"><span class="no">${i + 1}</span><div>${esc(name)}<br><span class="mu">${esc(sub)}</span></div><span class="g">${val}</span></div>`;
+  const nm = (id, name) => { const p = S.players.find(x => x.id === id); return p ? plink(p) : esc(name); };
+  const row = (i, id, name, sub, val) => `<div class="rank"><span class="no">${i + 1}</span><div>${nm(id, name)}<br><span class="mu">${esc(sub)}</span></div><span class="g">${val}</span></div>`;
   const byName = (a, b) => a.name.localeCompare(b.name);
   const yel = S.cards.filter(c => c.yellow > 0).sort((a, b) => b.yellow - a.yellow || byName(a, b)).slice(0, 8);
   const red = S.cards.filter(c => c.red > 0).sort((a, b) => b.red - a.red || byName(a, b)).slice(0, 8);
   const none = t => `<p class="mu">${t}</p>`;
   return head('Numbers', 'Stats', 'Goals, discipline and goalkeepers.', `<button class="pri" onclick="sharePost('scorers')">Download image</button>`) + `<div class="g2">
-    ${panel('Top scorers', S.scorers.map((s, i) => row(i, s.name, s.team, s.goals)).join('') || none('No goals logged yet.'))}
-    ${panel('Keeper clean sheets', S.cs.slice(0, 8).map((k, i) => row(i, k.name, k.team, k.n)).join('') || none('No clean sheets yet. Register goalkeepers (position GK) for your teams.'))}
-    ${panel('Yellow cards', yel.map((c, i) => row(i, c.name, c.team, `<span class="cd yellow"></span>${c.yellow}`)).join('') || none('No yellow cards yet.'))}
-    ${panel('Red cards', red.map((c, i) => row(i, c.name, c.team, `<span class="cd red"></span>${c.red}`)).join('') || none('No red cards yet.'))}
+    ${panel('Top scorers', S.scorers.map((s, i) => row(i, s.id, s.name, s.team, s.goals)).join('') || none('No goals logged yet.'))}
+    ${panel('Keeper clean sheets', S.cs.slice(0, 8).map((k, i) => row(i, k.id, k.name, k.team, k.n)).join('') || none('No clean sheets yet. Register goalkeepers (position GK) for your teams.'))}
+    ${panel('Yellow cards', yel.map((c, i) => row(i, c.id, c.name, c.team, `<span class="cd yellow"></span>${c.yellow}`)).join('') || none('No yellow cards yet.'))}
+    ${panel('Red cards', red.map((c, i) => row(i, c.id, c.name, c.team, `<span class="cd red"></span>${c.red}`)).join('') || none('No red cards yet.'))}
   </div>`;
 }
 
@@ -278,13 +279,14 @@ function competitionPage() {
   const f = S.settings.format, opt = (k, t, d) => `<div class="opt ${f === k ? 'on' : ''}" onclick="setFormat('${k}')"><h3>${t}</h3><p>${d}</p></div>`;
   const fld = (id, label, val, extra = '') => `<div class="field"><label>${label}</label><input id="${id}" value="${esc(val)}" ${extra}></div>`;
   return head('Admin', 'Competition', 'Name, logo, format and fixtures.') +
-    panel('Branding', `<div class="row" style="margin-bottom:16px">${compLogo(64)}<span class="upl"><button class="sm">${S.settings.logo ? 'Change logo' : 'Upload logo'}</button><input type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadCompLogo(this)"></span>${S.settings.logo ? '<button class="sm" onclick="clearCompLogo()">Remove</button>' : ''}</div>
+    panel('Branding', `<div class="row" style="margin-bottom:16px">${compLogo(64)}<span class="upl"><button class="sm">${S.settings.logo ? 'Change logo' : 'Upload logo'}</button><input type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadCompLogo(this)"></span>${S.settings.logo ? '<button class="sm" onclick="circleCompLogo()">Crop to circle</button><button class="sm" onclick="clearCompLogo()">Remove</button>' : ''}${circleToggle()}</div>
       ${fld('cn', 'Competition name', S.settings.name, 'maxlength="60"')}${fld('ct', 'Footer tagline', S.settings.tagline || '', 'maxlength="120" placeholder="e.g. Together we build a legacy"')}
       ${fld('cnote', 'Table note', S.settings.note || '', 'maxlength="160" placeholder="e.g. The top 2 teams will qualify for the semi-finals"')}
       <div class="field"><label>Highlighted qualifying places</label><input id="cq" type="number" min="0" max="32" value="${+S.settings.qualify || 0}"></div>
       <button class="pri" onclick="saveSettings()">Save</button>`) +
     panel('Format', `<div class="fmtgrid">${opt('league', 'League', 'Everyone plays everyone. Points decide the table.')}${opt('knockout', 'Knockout cup', 'Single elimination bracket. Lose and you are out.')}</div>
       <p class="mu" style="margin:12px 0 0">Each format keeps its own fixtures, so switching never deletes the other one.</p>`) +
+    compExtras() +
     (f === 'league'
       ? panel('League fixtures', `<div class="row"><button class="pri" onclick="genLeague(false)">Single round-robin</button><button onclick="genLeague(true)">Double round-robin</button></div><p class="mu" style="margin:12px 0 0">Creating fixtures replaces the current league schedule and results.</p>`)
       : panel('Cup bracket', `<div class="row"><button class="pri" onclick="genCup(true)">Draw at random</button><button onclick="genCup(false)">Seed by registration order</button></div>
@@ -301,20 +303,22 @@ function usersPage() {
 /* ===================== Shell ===================== */
 function render() {
   if (!me) return;
-  const items = [['overview', 'Overview'], ['table', isKO() ? 'Bracket' : 'Table'], ['fixtures', 'Fixtures'], ['teams', 'Teams'], ['players', 'Players'], ['stats', 'Stats'], ['share', 'Share']];
+  onPageChange();
+  const items = [['overview', 'Overview'], ['table', isKO() ? 'Bracket' : 'Table'], ['fixtures', 'Fixtures'], ['teams', 'Teams'], ['players', 'Players'], ['stats', 'Stats'], ['seasons', 'Seasons'], ['share', 'Share']];
   if (isAdmin()) items.push(['competition', 'Competition'], ['users', 'Users']);
+  const cur = { team: 'teams', player: 'players', season: 'seasons' }[page] || page;
   $('#cname').textContent = S.settings.name; $('#mlogo').innerHTML = compLogo(30);
-  $('#nav').innerHTML = items.map(([k, l]) => `<button class="${k === page ? 'on' : ''}" onclick="go('${k}')">${l}</button>`).join('');
-  $('#me').innerHTML = `<div class="who">${esc(me.name)}<small>${esc(me.role)}</small></div><button class="sm" onclick="logout()">Sign out</button>`;
-  const pages = { overview, table: isKO() ? bracketPage : standingsPage, fixtures: fixturesPage, teams: teamsPage, players: playersPage, stats: statsPage, share: sharePage, competition: competitionPage, users: usersPage };
+  $('#nav').innerHTML = items.map(([k, l]) => `<button class="${k === cur ? 'on' : ''}" onclick="go('${k}')">${l}</button>`).join('');
+  $('#me').innerHTML = `<div class="who">${esc(me.name)}<small>${esc(me.role)}</small></div><button class="sm" onclick="go('live')">Live</button>${installEvt ? '<button class="sm" onclick="installApp()">Install</button>' : ''}<button class="sm" onclick="logout()">Sign out</button>`;
+  const pages = { overview, table: isKO() ? bracketPage : standingsPage, fixtures: fixturesPage, teams: teamsPage, players: playersPage, stats: statsPage, seasons: seasonsPage, season: seasonPage, team: teamPage, player: playerPage, live: livePage, share: sharePage, competition: competitionPage, users: usersPage };
   $('#v').innerHTML = (pages[page] || overview)() + `<footer class="foot">${compLogo(38)}${S.settings.tagline ? `<div class="tl">${esc(S.settings.tagline)}</div>` : ''}</footer>`;
 }
 
 /* ===================== Share images (drawn on a canvas) ===================== */
 const SIZES = { ig: ['Instagram post 4:5 · 1080×1350', 1080, 1350], sq: ['Instagram square · 1080×1080', 1080, 1080], story: ['Instagram story · 1080×1920', 1080, 1920], fb: ['Facebook post · 1200×630', 1200, 630] };
-const POSTERS = { standings: 'Points table', scorers: 'Top scorers', cleansheets: 'Keeper clean sheets', yellow: 'Yellow cards', red: 'Red cards', results: 'Latest results', fixtures: 'Upcoming fixtures', bracket: 'Cup bracket' };
+const POSTERS = { matchday: 'Matchday (results + table)', champion: 'Champions', awards: 'Awards (Golden Boot & Glove)', standings: 'Points table', scorers: 'Top scorers', cleansheets: 'Keeper clean sheets', yellow: 'Yellow cards', red: 'Red cards', results: 'Latest results', fixtures: 'Upcoming fixtures', bracket: 'Cup bracket' };
 const FF = '"Montserrat","Arial Black",Arial,sans-serif';
-let share = { type: 'standings', size: 'ig', fmt: 'png' }, drawRun = 0;
+let share = { type: 'standings', size: 'ig', fmt: 'png', season: 'current', round: null }, drawRun = 0;
 const imgCache = {};
 const sharePost = t => { share.type = t; go('share'); };
 const loadImg = src => !src ? Promise.resolve(null) : (imgCache[src] ||= new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; }));
@@ -323,10 +327,10 @@ function sharePage() {
   setTimeout(drawPoster, 0);
   const opt = (obj, cur, f) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(f(v))}</option>`).join('');
   return head('Share', 'Share images', 'Download ready-made pictures for Instagram and Facebook.') +
-    panel('', `<div class="row" style="justify-content:center"><select onchange="share.type=this.value;drawPoster()">${opt(POSTERS, share.type, v => v)}</select>
+    panel('', `<div class="row" style="justify-content:center"><select onchange="share.type=this.value;render()">${opt(POSTERS, share.type, v => v)}</select>
       <select onchange="share.size=this.value;drawPoster()">${opt(SIZES, share.size, v => v[0])}</select>
       <select onchange="share.fmt=this.value">${opt({ png: 'PNG', jpeg: 'JPEG' }, share.fmt, v => v)}</select>
-      <button class="pri" onclick="downloadPoster()">Download image</button></div>`) +
+      ${shareExtras()}<button class="pri" onclick="downloadPoster()">Download image</button></div>`) +
     '<div class="pv"><canvas id="pv"></canvas></div>';
 }
 function downloadPoster() {
@@ -371,8 +375,8 @@ const ROW = 'rgba(40,78,176,.5)', ROW2 = 'rgba(70,116,235,.62)', ROWQ = 'rgba(77
 const knName = (r, R) => { const d = R - r; return d === 0 ? 'FINAL' : d === 1 ? 'SEMI-FINALS' : d === 2 ? 'QUARTER-FINALS' : 'ROUND OF ' + 2 ** (d + 1); };
 
 /* ---- poster bodies ---- */
-function bodyStandings(c, imgs, W, y0, y1, P, land) {
-  const rows = S.standings, lay = layoutRows(rows.length + 1, y0, y1, 78, land ? 30 : 44), r = lay.r, shown = Math.min(rows.length, lay.n - 1);
+function bodyStandings(c, imgs, W, y0, y1, P, land, fixed) {
+  const rows = S.standings, lay = fixed || layoutRows(rows.length + 1, y0, y1, 78, land ? 30 : 44), r = lay.r, shown = Math.min(rows.length, lay.n - 1);
   const cw = (W - 2 * P) * .064, widths = [cw, cw, cw, cw, cw, cw, cw * 1.4], centers = []; let x = W - P - 10;
   for (let i = 6; i >= 0; i--) { centers[i] = x - widths[i] / 2; x -= widths[i]; }
   const nameX = P + r * 2.1, nameMax = x - 14 - nameX, qn = +S.settings.qualify || 0, labels = ['MP', 'W', 'D', 'L', 'G', 'C', 'PTS'];
@@ -389,6 +393,7 @@ function bodyStandings(c, imgs, W, y0, y1, P, land) {
     txt(c, t.pts, centers[6], y + r / 2, r * .5, { align: 'center', weight: 800, style: 'italic' });
     y += r + lay.gap;
   });
+  return y;
 }
 function bodyList(c, imgs, W, y0, y1, P, land, items) {
   if (!items.length) { txt(c, 'Nothing to show yet', W / 2, (y0 + y1) / 2, 34, { align: 'center', color: '#a7bbea' }); return; }
@@ -405,18 +410,19 @@ function bodyList(c, imgs, W, y0, y1, P, land, items) {
     y += r + lay.gap;
   });
 }
-function bodyMatches(c, imgs, W, y0, y1, P, land, list, upcoming) {
-  if (!list.length) { txt(c, 'Nothing to show yet', W / 2, (y0 + y1) / 2, 34, { align: 'center', color: '#a7bbea' }); return; }
-  const lay = layoutRows(list.length, y0, y1, 84, land ? 34 : 50), r = lay.r, cx = W / 2; let y = y0;
+function bodyMatches(c, imgs, W, y0, y1, P, land, list, upcoming, fixed) {
+  if (!list.length) { txt(c, 'Nothing to show yet', W / 2, (y0 + y1) / 2, 34, { align: 'center', color: '#a7bbea' }); return y0; }
+  const lay = fixed || layoutRows(list.length, y0, y1, 84, land ? 34 : 50), r = lay.r, cx = W / 2; let y = y0;
   list.slice(0, lay.n).forEach(m => {
     pill(c, P, y, W - 2 * P, r, r * .3, ROW);
-    const bw = r * 2.3, bx = cx - bw / 2, cy = y + r / 2, nameMax = cx - bw / 2 - r * 1.3 - P - 6;
+    const bw = r * 2.3, bx = cx - bw / 2, cy = y + r / 2, nameMax = cx - bw / 2 - r * 1.3 - P - 6, up = upcoming || !m.played;
     pill(c, bx, y + r * .14, bw, r * .72, r * .2, '#050b24');
-    txt(c, upcoming ? 'VS' : `${m.hg}–${m.ag}`, cx, cy, r * (upcoming ? .34 : .5), { align: 'center', weight: 800, style: 'italic', color: upcoming ? '#a7bbea' : '#fff' });
+    txt(c, up ? 'VS' : `${m.hg}–${m.ag}`, cx, cy, r * (up ? .34 : .5), { align: 'center', weight: 800, style: 'italic', color: up ? '#a7bbea' : '#fff' });
     drawCrest(c, imgs, m.hn, bx - r * .6, cy, r * .34); drawCrest(c, imgs, m.an, bx + bw + r * .6, cy, r * .34);
     txt(c, m.hn || 'TBD', bx - r * 1.1, cy, r * .36, { align: 'right', max: nameMax }); txt(c, m.an || 'TBD', bx + bw + r * 1.1, cy, r * .36, { max: nameMax });
     y += r + lay.gap;
   });
+  return y;
 }
 function bodyBracket(c, imgs, W, y0, y1, P) {
   const ms = S.matches.filter(m => m.stage === 'ko'), R = ms.length ? Math.max(...ms.map(m => m.round)) : 0;
@@ -444,8 +450,9 @@ async function drawPoster() {
   const cv = $('#pv'); if (!cv) return;
   const run = ++drawRun, [, W, H] = SIZES[share.size];
   try { await Promise.race([Promise.all(['italic 800 40px Montserrat', '700 20px Montserrat', '600 20px Montserrat'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
-  const imgs = {};
+  const imgs = {}, sv = await seasonView(share.season);
   await Promise.all([...S.teams.map(async t => { if (t.logo) imgs[t.name] = await loadImg(t.logo); }), (async () => { imgs.__comp = await loadImg(S.settings.logo); })()]);
+  await preloadExtras(imgs, sv);
   if (run !== drawRun || $('#pv') !== cv) return;
   cv.width = W; cv.height = H; const c = cv.getContext('2d');
   const land = W / H > 1.5, sc = land ? .5 : Math.max(.8, H / 1350), P = Math.round(W * .055), qn = +S.settings.qualify || 0;
@@ -458,9 +465,8 @@ async function drawPoster() {
   let y = P * (land ? .5 : .9);
   const ls = 150 * sc;
   if (imgs.__comp) { const im = imgs.__comp, k = Math.min(ls / im.width, ls / im.height); c.drawImage(im, W / 2 - im.width * k / 2, y, im.width * k, im.height * k); y += ls + 14 * sc; }
-  txt(c, (S.settings.name || '').toUpperCase(), W / 2, y + 16 * sc, 30 * sc, { align: 'center', max: W - 2 * P }); y += 40 * sc;
-  const titles = { standings: 'Standings', scorers: 'Top scorers', cleansheets: 'Clean sheets', yellow: 'Yellow cards', red: 'Red cards', results: 'Results', fixtures: 'Fixtures', bracket: 'Bracket' };
-  txt(c, titles[share.type].toUpperCase(), W / 2, y + 50 * sc, 98 * sc, { align: 'center', weight: 800, style: 'italic', max: W - 2 * P }); y += 120 * sc;
+  txt(c, headerName(sv).toUpperCase(), W / 2, y + 16 * sc, 30 * sc, { align: 'center', max: W - 2 * P }); y += 40 * sc;
+  txt(c, posterTitle().toUpperCase(), W / 2, y + 50 * sc, 98 * sc, { align: 'center', weight: 800, style: 'italic', max: W - 2 * P, color: ['champion', 'awards'].includes(share.type) ? GOLD : '#fff' }); y += 120 * sc;
 
   // footer text
   const note = share.type === 'standings' ? (S.settings.note || (qn ? `The top ${qn} teams will qualify` : '')) : '';
@@ -482,6 +488,9 @@ async function drawPoster() {
   else if (t === 'results') bodyMatches(c, imgs, W, y, y1, P, land, curMatches().filter(m => m.played).sort((a, b) => b.round - a.round || b.id - a.id).slice(0, 10), false);
   else if (t === 'fixtures') bodyMatches(c, imgs, W, y, y1, P, land, curMatches().filter(m => !m.played && m.hn && m.an).slice(0, 10), true);
   else if (t === 'bracket') bodyBracket(c, imgs, W, y, y1, P);
+  else if (t === 'matchday') bodyMatchday(c, imgs, W, y, y1, P, land);
+  else if (t === 'champion') bodyChampion(c, imgs, W, y, y1, P, land, sv);
+  else if (t === 'awards') bodyAwards(c, imgs, W, y, y1, P, land, sv);
 }
 
 /* ===================== Auto-hide header on scroll ===================== */

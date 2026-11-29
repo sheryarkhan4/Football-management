@@ -263,3 +263,33 @@ td.pts{font-size:14.5px}
 /* ===== share page ===== */
 .pv{display:flex;justify-content:center}
 .pv canvas{max-width:100%;max-height:80vh;width:auto;height:auto;border-radius:10px;border:1px solid var(--line);box-shadow:0 10px 40px rgba(0,0,0,.45)}
+
+/* ===== links, photos, lineups ===== */
+.lnk{color:inherit;cursor:pointer;text-decoration:none;border-bottom:1px dashed rgba(167,187,234,.5)}
+.lnk:hover{border-bottom-color:#fff}
+.lnkw{cursor:pointer}.lnkw:hover span:last-child{text-decoration:underline}
+.crest.ph{object-fit:cover}
+.figs.f7{grid-template-columns:repeat(7,minmax(0,1fr))}.figs.f6{grid-template-columns:repeat(6,minmax(0,1fr))}
+.head .figs{margin-top:0}
+.tile.lk{cursor:pointer}.tile.lk:hover{border-color:#fff}
+.lu{margin-bottom:6px}.lu b{margin-right:6px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}
+.chip{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:11px;cursor:pointer}
+.chip input{width:auto;padding:0}
+.tk .sc{min-width:56px}
+
+/* ===== live scoreboard ===== */
+body.live .top{display:none}
+body.live main{max-width:none;padding:14px 3vw 18px}
+body.live .foot{display:none}
+.lv .team{pointer-events:none}
+.lvh{display:flex;align-items:center;gap:16px;margin-bottom:12px}
+.lvh .clogo{--s:54px!important}
+.lvh h1{font-size:34px;font-style:italic;text-transform:uppercase;line-height:1}
+.lvc{margin-left:auto;display:flex;gap:8px}
+.lvb{min-height:60vh}
+.lvf{display:flex;align-items:center;gap:8px;margin-top:14px}
+.lvf i{width:26px;height:5px;border-radius:9px;background:var(--line)}.lvf i.on{background:#fff}
+.lvf span{margin-left:auto;font-size:12px}
+
+@media (max-width:900px){.figs.f7{grid-template-columns:repeat(4,1fr)}.figs.f6{grid-template-columns:repeat(3,1fr)}}

@@ -1,0 +1,4 @@
+node_modules
+league.db
+*.zip
+.git
